@@ -60,6 +60,17 @@ class AcceptorRecoveryTest {
     }
 
     @Test
+    fun reportsWaitingBeforeRecoveryAttempt() {
+        val r = AcceptorRecovery(waitMs = 2_000)
+        assertFalse(r.isWaiting())
+        assertFalse(r.shouldRecover(stuck(), 1_000))
+        assertTrue(r.isWaiting())
+        assertTrue(r.shouldRecover(stuck(), 3_000))
+        r.markAttempted()
+        assertFalse(r.isWaiting())
+    }
+
+    @Test
     fun splitShouldRecoverAndMarkAttempted() {
         val r = AcceptorRecovery(waitMs = 2_000)
         assertFalse(r.shouldRecover(stuck(), 1_000))

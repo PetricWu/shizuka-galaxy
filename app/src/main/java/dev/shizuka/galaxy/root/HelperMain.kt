@@ -1052,7 +1052,11 @@ object HelperMain {
         autoLosslessNullSince = null
         val addr = codec.address.uppercase(Locale.ROOT)
         if (addr == autoLosslessAddr) return
-        if (inCall) return
+        if (inCall || now < recoveringUntilMs) return
+        // Let AcceptorRecovery restore the mandatory SBC codec before asking for
+        // Lossless; setCodecConfigPreference is ignored while it is missing, and
+        // a pending switch would block the recovery itself.
+        if (AcceptorRecovery.isMissingMandatoryCodec(codec) && acceptorRecovery.isWaiting()) return
         val target = CodecSwitch.autoLosslessTarget(codec, profile.losslessType)
         if (target == null) {
             if (codec.type == profile.losslessType) autoLosslessAddr = addr

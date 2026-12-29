@@ -53,6 +53,9 @@ class AcceptorRecovery(private val waitMs: Long = 2_000L) {
         return nowMs - since >= waitMs
     }
 
+    /** True while a stuck connection is waiting out [waitMs] before its one recovery attempt. */
+    fun isWaiting(): Boolean = stuckSince != null && !attempted
+
     /** Marks the current connection as already nudged so recovery will not repeat. */
     fun markAttempted() {
         attempted = true
