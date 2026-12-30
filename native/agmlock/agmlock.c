@@ -205,8 +205,8 @@ static size_t parse_card_defs(const char *path, uint32_t *out)
 int main(int argc, char **argv)
 {
     alarm(5);
-    if (argc < 2 || argc > 3) {
-        fprintf(stderr, "usage: agmlock <level 1..5> [encoder_miid_hex]\n");
+    if (argc < 2 || argc > 4) {
+        fprintf(stderr, "usage: agmlock <level 1..5> [encoder_miid_hex] [--sidebands]\n");
         return 2;
     }
     unsigned long level = 0;
@@ -214,14 +214,19 @@ int main(int argc, char **argv)
         fprintf(stderr, "invalid level: %s\n", argv[1]);
         return 2;
     }
+    int send_sidebands = 0;
     uint32_t miid = DEFAULT_ENCODER_MIID;
-    if (argc == 3) {
-        unsigned long m = 0;
-        if (!parse_ulong(argv[2], 16, &m) || m == 0 || m > 0xfffffffful) {
-            fprintf(stderr, "invalid miid: %s\n", argv[2]);
-            return 2;
+    for (int a = 2; a < argc; ++a) {
+        if (strcmp(argv[a], "--sidebands") == 0) {
+            send_sidebands = 1;
+        } else {
+            unsigned long m = 0;
+            if (!parse_ulong(argv[a], 16, &m) || m == 0 || m > 0xfffffffful) {
+                fprintf(stderr, "invalid miid: %s\n", argv[a]);
+                return 2;
+            }
+            miid = (uint32_t)m;
         }
-        miid = (uint32_t)m;
     }
 
     uint32_t sessions[MAX_SESSIONS];
@@ -294,20 +299,27 @@ int main(int argc, char **argv)
     put32(payload + 32, (uint32_t)level);
 
     _Alignas(8) uint8_t sideband[6][296];
-    build_sideband(sideband[0], miid, 6, 1, 0xdd, 0, 0); /* RSSI -35 dBm */
-    build_sideband(sideband[1], miid, 8, 1, 0, 0, 0);    /* Wi-Fi 2.4 GHz off */
-    build_sideband(sideband[2], miid, 14, 2, 2, 1, 0);   /* QHS supported */
-    build_sideband(sideband[3], miid, 14, 2, 3, 1, 0);   /* 16-bit audio */
-    build_sideband(sideband[4], miid, 14, 2, 5, 6, 0);   /* preferred QHS 6 */
-    build_sideband(sideband[5], miid, 14, 3, 1, 0, 0);   /* no BLE / page scan */
+    if (send_sidebands) {
+        build_sideband(sideband[0], miid, 6, 1, 0xdd, 0, 0); /* RSSI -35 dBm */
+        build_sideband(sideband[1], miid, 8, 1, 0, 0, 0);    /* Wi-Fi 2.4 GHz off */
+        build_sideband(sideband[2], miid, 14, 2, 2, 1, 0);   /* QHS supported */
+        build_sideband(sideband[3], miid, 14, 2, 3, 1, 0);   /* 16-bit audio */
+        build_sideband(sideband[4], miid, 14, 2, 5, 6, 0);   /* preferred QHS 6 */
+        build_sideband(sideband[5], miid, 14, 3, 1, 0, 0);   /* no BLE / page scan */
+    }
 
-    int applied = 0, sideband_failed = 0;
+    int applied = 0;
     for (size_t i = 0; i < count; ++i) {
         uint64_t ts = 0;
         if (get_ts(sessions[i], &ts) != 0)
             continue;
         if (set_params(sessions[i], payload, sizeof(payload)) != 0)
             continue;
+        if (!send_sidebands) {
+            printf("session=%u level=%lu\n", sessions[i], level);
+            applied = 1;
+            break;
+        }
         int sideband_fail = -1;
         for (int k = 0; k < 6; ++k) {
             if (set_params(sessions[i], sideband[k], sizeof(sideband[k])) != 0) {
@@ -315,18 +327,16 @@ int main(int argc, char **argv)
                 break;
             }
         }
-        if (sideband_fail < 0 &&
-            set_params(sessions[i], payload, sizeof(payload)) != 0) {
+        if (sideband_fail >= 0) {
+            fprintf(stderr, "session=%u sidebands failed at %d\n", sessions[i], sideband_fail);
+            continue;
+        }
+        if (set_params(sessions[i], payload, sizeof(payload)) != 0) {
             fprintf(stderr, "session=%u level resend failed\n", sessions[i]);
             continue;
         }
-        if (sideband_fail < 0) {
-            printf("session=%u level=%lu sidebands=ok\n", sessions[i], level);
-            applied = 1;
-        } else {
-            fprintf(stderr, "session=%u level=%lu sidebands=fail@%d\n", sessions[i], level, sideband_fail);
-            sideband_failed = 1;
-        }
+        printf("session=%u level=%lu sidebands=ok\n", sessions[i], level);
+        applied = 1;
         break;
     }
 
@@ -334,10 +344,6 @@ int main(int argc, char **argv)
         deinit();
     dlclose(lib);
     if (!applied) {
-        if (sideband_failed) {
-            fprintf(stderr, "sideband update failed\n");
-            return 2;
-        }
         fprintf(stderr, "no active aptX AGM session matched\n");
         return 1;
     }

@@ -256,13 +256,10 @@ class BinaryPatcherHardeningTest {
             payloadSha256 = AppendPatcher.sha256(payload),
             edits = emptyList(),
         )
-
-        // 4 KB-aligned stock: the two LOADs are contiguous, not overlapping on the device's 4 KB pages.
         val fourK = buildTwoLoadStock(0x1000L)
         val ok = AppendPatcher.patch(fourK, payload, target(fourK), 0x20000L)
         assertTrue(ok.bytes.size > fourK.size)
 
-        // 16 KB-aligned stock with both segments in the same 16 KB page is a real overlap and must fail.
         val sixteenK = buildTwoLoadStock(0x4000L)
         val err = runCatching { AppendPatcher.patch(sixteenK, payload, target(sixteenK), 0x20000L) }.exceptionOrNull()
         assertTrue("expected PatchException, got $err", err is PatchException)

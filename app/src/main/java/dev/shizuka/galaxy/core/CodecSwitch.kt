@@ -123,10 +123,10 @@ class CodecSwitch(private val profile: DeviceProfile) {
         fun autoLosslessTarget(codec: ActiveCodec, losslessType: Int): Target? {
             if (codec.type == losslessType) return null
             val lossless = codec.choices.firstOrNull { it.family == "lossless" } ?: return null
-            val rate = if (44100 in lossless.rates) 44100 else lossless.rates.firstOrNull() ?: return null
-            val bits = if (16 in lossless.bits) 16 else lossless.bits.firstOrNull() ?: return null
-            return Target("lossless", "hq", rate, bits)
+            if (44100 !in lossless.rates || 16 !in lossless.bits) return null
+            return Target("lossless", "hq", 44100, 16)
         }
+
         const val TIMEOUT_MS = 15_000L
         const val SETTLE_MS = 5_000L
         const val ADAPTIVE_LL = 8192L

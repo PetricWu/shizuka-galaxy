@@ -395,8 +395,7 @@ extern "C" bool s25_to_hal(uint8_t *out, void *codec) {
     // Lossless HQ bounds request, not measured buffering. R2.1 packing doubles
     // the max field, but the inspected DSP INIT ignores maxHQ; min60 is below
     // its observed TTP candidate and does not establish added playout delay.
-    // The 60/100 stable bounds stalled a direct Lossless switch at ~270 kbps on
-    // SM-F971B; profiles that see the same stall keep the balanced bounds above.
+    // Some profiles (e.g. Z Flip5 SCG23) keep the balanced bounds above for Lossless.
 #if S25_LOSSLESS_STABLE_BOUNDS
     if (s25::flags_mode(flags) == s25::kModeLossless) {
         a->buffering[2] = 60;

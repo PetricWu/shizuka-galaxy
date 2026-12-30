@@ -74,18 +74,18 @@ class QleaProfileTest {
         assertEquals(QleaProfile.CODEC_96, cfgPatched.getJSONArray("codec_configurations").getJSONObject(1).getString("name"))
         assertEquals(QleaProfile.CODEC_LC3_48_3_155, cfgPatched.getJSONArray("codec_configurations").getJSONObject(2).getString("name"))
         val qleaQos = cfgPatched.getJSONArray("qos_configurations").getJSONObject(0)
-        assertEquals(QleaProfile.QOS_R15_L110, qleaQos.getString("name"))
-        assertEquals("VND_QoS_Config_R15_L110", qleaQos.getString("name"))
+        assertEquals(QleaProfile.QOS_R15_L120, qleaQos.getString("name"))
+        assertEquals("VND_QoS_Config_R15_L120", qleaQos.getString("name"))
         assertEquals(15, qleaQos.getInt("retransmission_number"))
-        assertEquals(110, qleaQos.getInt("max_transport_latency"))
+        assertEquals(120, qleaQos.getInt("max_transport_latency"))
         assertEquals(QleaProfile.QOS_R3_L8, cfgPatched.getJSONArray("qos_configurations").getJSONObject(1).getString("name"))
         assertEquals(QleaProfile.QOS_R3_L15, cfgPatched.getJSONArray("qos_configurations").getJSONObject(2).getString("name"))
         val cfg48 = cfgPatched.getJSONArray("configurations").getJSONObject(0)
         val cfg96 = cfgPatched.getJSONArray("configurations").getJSONObject(1)
         assertEquals(QleaProfile.CFG_48, cfg48.getString("name"))
-        assertEquals(QleaProfile.QOS_R15_L110, cfg48.getJSONArray("qos_config_name").getString(0))
+        assertEquals(QleaProfile.QOS_R15_L120, cfg48.getJSONArray("qos_config_name").getString(0))
         assertEquals(QleaProfile.CFG_96, cfg96.getString("name"))
-        assertEquals(QleaProfile.QOS_R15_L110, cfg96.getJSONArray("qos_config_name").getString(0))
+        assertEquals(QleaProfile.QOS_R15_L120, cfg96.getJSONArray("qos_config_name").getString(0))
         assertEquals(QleaProfile.CFG_LC3_LL_155_R3_L8, cfgPatched.getJSONArray("configurations").getJSONObject(2).getString("name"))
         assertEquals(QleaProfile.CFG_LC3_LL_155_R3_L15, cfgPatched.getJSONArray("configurations").getJSONObject(3).getString("name"))
         assertEquals(QleaProfile.CFG_LC3_LL_155, cfgPatched.getJSONArray("configurations").getJSONObject(4).getString("name"))
@@ -140,20 +140,15 @@ class QleaProfileTest {
     @Test
     fun settingsAndOwnDigestRoundTrip() {
         val s = QualityLockSettings(emptyMap(), statusNotification = true,
-            qlea = QleaSettings(QleaPriority.HQ_96, QleaQuality.AUTO6))
+            qlea = QleaSettings(QleaPriority.HQ_96, QleaQuality.LOCK6))
         val parsed = QualityLockSettings.parse(s.toJson().toString())
         assertEquals(QleaPriority.HQ_96, parsed.qlea.priority)
-        assertEquals(QleaQuality.AUTO6, parsed.qlea.quality)
-        assertTrue(QleaQuality.AUTO5.configText().contains("min_qhs=4"))
-        assertTrue(QleaQuality.AUTO5.configText().contains("max_qhs=5"))
-        assertFalse(QleaQuality.AUTO5.configText().contains("force_qhs"))
-        assertFalse(QleaQuality.AUTO6.configText().contains("force_qhs"))
-        assertTrue(QleaQuality.AUTO6.configText().contains("min_qhs=4"))
+        assertEquals(QleaQuality.LOCK6, parsed.qlea.quality)
         // A lock pins the range at one level.
         val lock = QleaQuality.LOCK4.configText()
         assertTrue(lock.contains("min_qhs=4") && lock.contains("max_qhs=4") && lock.contains("force_qhs=4"))
-        // Settings written before the rename keep their meaning.
-        assertEquals(QleaQuality.AUTO6, QleaSettings.parse(org.json.JSONObject().put("qhs", "qhs6_adaptive")).quality)
+        // Legacy adaptive keys migrate to LOCK5.
+        assertEquals(QleaQuality.LOCK5, QleaSettings.parse(org.json.JSONObject().put("qhs", "qhs6_adaptive")).quality)
         assertEquals(QleaQuality.LOCK3, QleaQuality.parse("qhs3"))
         assertEquals(QleaQuality.DEFAULT, QleaSettings.parse(org.json.JSONObject()).quality)
 

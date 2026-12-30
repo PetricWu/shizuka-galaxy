@@ -342,7 +342,7 @@ class LinkObserver(
             return false
         }
         if (watches(pid, inode)) return true
-        if (StreamRestart.phoneState() != 0) {
+        if (shouldDeferEnsureWatched(StreamRestart.phoneState())) {
             log("link: audioadsprpcd ($pid) does not watch $FARF_DIR; skipping restart during call")
             return false
         }
@@ -461,7 +461,7 @@ class LinkObserver(
 
     private fun isDaemonSpinning(pid: Int): Boolean {
         val before = readThreadStats(pid)
-        if (!hasRunningThread(before)) return false
+        if (before.isEmpty()) return false
         Thread.sleep(SPIN_SAMPLE_MS)
         val after = readThreadStats(pid)
         val clkTck = runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }.getOrDefault(100L).takeIf { it > 0L } ?: 100L
@@ -512,10 +512,11 @@ class LinkObserver(
             val end = statText.lastIndexOf(") ")
             if (end < 0) return null
             val fields = statText.substring(end + 2).trim().split(' ')
-            if (fields.size <= 11) return null
+            if (fields.size <= 12) return null
             val state = fields[0].firstOrNull() ?: return null
             val utime = fields[11].toLongOrNull() ?: return null
-            return ThreadStat(state, utime)
+            val stime = fields[12].toLongOrNull() ?: 0L
+            return ThreadStat(state, utime + stime)
         }
 
         internal fun hasRunningThread(stats: Map<Int, ThreadStat>): Boolean =
@@ -547,6 +548,13 @@ class LinkObserver(
 
         internal fun shouldDeferDaemonRestart(streaming: Boolean, phoneState: Int): Boolean =
             streaming || phoneState != 0
+
+        /**
+         * ensureWatched() runs on the dsplog start path (which only executes while streaming == true),
+         * so it must not defer on streaming or devices whose audioadsprpcd boots before /data (e.g. Fold8)
+         * can never establish the FARF directory watch.
+         */
+        internal fun shouldDeferEnsureWatched(phoneState: Int): Boolean = phoneState != 0
 
         internal fun formatQleaModeTag(state: String?, qhsLevel: Int?, lossless: Boolean?): String? {
             val st = state ?: return null

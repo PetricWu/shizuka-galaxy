@@ -77,7 +77,8 @@ class LinkObserverTest {
         // Fields after ") ": 0=state 1=ppid 2=pgrp 3=session 4=tty 5=tpgid 6=flags 7=minflt 8=cminflt 9=majflt 10=cmajflt 11=utime
         val line = "29027 (audio (dsp) thr) R 1 29025 0 0 -1 4194368 10 0 0 0 1525 12 0 0 20 0 4 0 12345"
         val stat = LinkObserver.parseThreadStat(line)
-        assertEquals(ThreadStat('R', 1525L), stat)
+        // utime (1525) + stime (12) = 1537 total CPU ticks.
+        assertEquals(ThreadStat('R', 1537L), stat)
         assertNull(LinkObserver.parseThreadStat("malformed line"))
         assertNull(LinkObserver.parseThreadStat("1 (short) S 0 0 0"))
         assertNull(LinkObserver.parseThreadStat("1 (badutime) R 1 2 3 4 5 6 7 8 9 10 notnum"))
@@ -150,5 +151,12 @@ class LinkObserverTest {
         assertTrue(LinkObserver.shouldDeferDaemonRestart(streaming = false, phoneState = 2))
         assertTrue(LinkObserver.shouldDeferDaemonRestart(streaming = true, phoneState = 0))
         assertTrue(LinkObserver.shouldDeferDaemonRestart(streaming = true, phoneState = 1))
+    }
+
+    @Test
+    fun ensureWatchedDeferredOnlyInCall() {
+        assertFalse(LinkObserver.shouldDeferEnsureWatched(phoneState = 0))
+        assertTrue(LinkObserver.shouldDeferEnsureWatched(phoneState = 1))
+        assertTrue(LinkObserver.shouldDeferEnsureWatched(phoneState = 2))
     }
 }

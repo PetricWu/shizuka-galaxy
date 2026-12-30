@@ -26,7 +26,6 @@ object GslAnalyzer {
     fun analyze(
         stock: ByteArray,
         encoderSg: Long = DEFAULT_ENCODER_SG,
-        triggerOpen: Boolean = false,
         notifyOpen: Boolean = false,
     ): GslProfile {
         val elf = Elf64(stock)
@@ -97,7 +96,6 @@ object GslAnalyzer {
             encoderSg = encoderSg,
             graphPortOffset = portOffset,
             graphRegister = graphReg,
-            triggerOpen = triggerOpen,
             notifyOpen = notifyOpen,
         )
     }

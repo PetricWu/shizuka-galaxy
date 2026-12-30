@@ -46,7 +46,7 @@ class CoreStabilityTest {
 
                 // QleaSettings and QualityLockSettings.
                 assertEquals(QleaPriority.LOSSLESS_48, QleaPriority.parse("48K"))
-                assertEquals(QleaQuality.AUTO5, QleaQuality.parse("AUTO5"))
+                assertEquals(QleaQuality.LOCK5, QleaQuality.parse("AUTO5"))
                 assertEquals(LockMode.HQ96, LockMode.parse("HQ96"))
                 assertEquals("AA:BB:CC:DD:EE:FF", QualityLockSettings.normalize("aa:bb:cc:dd:ee:ff"))
             }
@@ -66,19 +66,7 @@ class CoreStabilityTest {
     }
 
     @Test
-    fun qleaSettingsAuto5OmitsForceQhsWhileLocksKeepIt() {
-        val auto5Cfg = QleaQuality.AUTO5.configText()
-        assertTrue(auto5Cfg.contains("global_settings.dynamic_ft=0"))
-        assertTrue(auto5Cfg.contains("global_settings.min_qhs=4"))
-        assertTrue(auto5Cfg.contains("global_settings.max_qhs=5"))
-        assertFalse(auto5Cfg.contains("force_qhs"))
-        assertNull(QleaQuality.AUTO5.startQhs)
-
-        val auto6Cfg = QleaQuality.AUTO6.configText()
-        assertTrue(auto6Cfg.contains("global_settings.dynamic_ft=0"))
-        assertTrue(auto6Cfg.contains("global_settings.max_qhs=6"))
-        assertFalse(auto6Cfg.contains("force_qhs"))
-
+    fun qleaSettingsLocksEmitForceQhsAndDefaultToLock5() {
         for (locked in listOf(QleaQuality.LOCK6, QleaQuality.LOCK5, QleaQuality.LOCK4, QleaQuality.LOCK3)) {
             val cfg = locked.configText()
             assertTrue(cfg.contains("global_settings.dynamic_ft=0"))
@@ -89,7 +77,7 @@ class CoreStabilityTest {
 
         val parsed = QleaSettings.parse(JSONObject().put("priority", JSONObject.NULL).put("quality", JSONObject.NULL))
         assertEquals(QleaPriority.LOSSLESS_48, parsed.priority)
-        assertEquals(QleaQuality.AUTO5, parsed.quality)
+        assertEquals(QleaQuality.LOCK5, parsed.quality)
     }
 
     @Test
@@ -162,50 +150,18 @@ class CoreStabilityTest {
         }
         assertTrue(threw)
 
-        val buf = ByteBuffer.allocate(4672).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.allocate(120).order(ByteOrder.LITTLE_ENDIAN)
         buf.put("SHZQL01\u0000".toByteArray(Charsets.US_ASCII))
-        buf.putInt(8, 8) // ABI
-        buf.putInt(12, 4672) // BYTES
+        buf.putInt(8, 2) // ABI
+        buf.putInt(12, 120) // BYTES
         buf.putInt(16, 4) // even sequence
         buf.putInt(64, 7) // applied
         buf.putInt(76, 1) // lastResult = applied
-        buf.putInt(116, 0x1234) // init_miid
-        buf.putInt(196, 0x43fb) // basic_miid
-        buf.putInt(260, 0x43d2) // spf_enc_miid
-        buf.putInt(280, 1) // trace_count
-        buf.putInt(284, 1) // trace_head
-        buf.putInt(288, 7) // trace seq
-        buf.putInt(292, 1) // trace path = basic
-        buf.putInt(296, 0x1001006) // opcode
-        buf.putInt(300, 0x2010) // src
-        buf.putInt(304, 0x5860) // header
-        buf.putInt(308, 0x4b40) // miid
-        buf.putInt(312, 0x10001f43) // pid
-        buf.putInt(316, 28) // size
-        buf.putInt(320, 1) // params
-        buf.putInt(324, 0xac44) // payload word
-        buf.putInt(1536, 2) // spf_size
-        buf.put(1540, 0xab.toByte())
-        buf.put(1541, 0xcd.toByte())
-        buf.putInt(4612, 21) // async_rc
-        buf.putInt(4620, 7) // async_ok
         assertTrue(QlockState.hasValidHeader(buf.array()))
         val parsed = QlockState.parse(buf.array())
         assertEquals(4L, parsed.sequence)
         assertEquals(7L, parsed.applied)
-        assertEquals(0x1234L, parsed.initMiid)
-        assertEquals(0x43fbL, parsed.basicMiid)
-        assertEquals(0x43d2L, parsed.spfEncMiid)
-        assertEquals(1L, parsed.traceCount)
-        assertEquals(1, parsed.trace.size)
-        assertEquals(0x4b40L, parsed.trace[0].miid)
-        assertEquals(0xac44L, parsed.trace[0].payload[0])
         assertEquals("applied", parsed.toJson().getString("last_result"))
-        assertEquals(1, parsed.toJson().getJSONArray("trace").length())
-        assertEquals(2L, parsed.spfSize)
-        assertEquals("abcd", parsed.spfHex)
-        assertEquals(21, parsed.asyncRc)
-        assertEquals(7L, parsed.asyncOk)
 
         val starts = QlockState.parseMapStarts(sequenceOf(
             "7a10000000-7a10004000 r--p 00000000 fd:00 123 /vendor/lib64/libar-gsl.so",

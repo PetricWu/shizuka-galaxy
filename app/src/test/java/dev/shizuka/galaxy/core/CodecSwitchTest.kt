@@ -46,7 +46,6 @@ class CodecSwitchTest {
             CodecSwitch.Target("lossless", "hq", 44100, 16),
             CodecSwitch.autoLosslessTarget(adaptive, losslessType = 12),
         )
-        // Already Lossless or the earbud does not offer it: nothing to do.
         assertNull(CodecSwitch.autoLosslessTarget(adaptive.copy(type = 12), losslessType = 12))
         assertNull(CodecSwitch.autoLosslessTarget(adaptive.copy(choices = emptyList()), losslessType = 12))
     }

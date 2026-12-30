@@ -65,21 +65,6 @@ class GraphGuardTest {
     }
 
     @Test
-    fun armedGraphWithoutInitLevelUsesLiveUpdate() {
-        val g = GraphGuard(profile, stableMs = 1000)
-        val d5 = QualityLockController.Decision(LockMode.HQ96, 5, 3)
-        // One UI 9 has no encoder INIT SET_CFG: initLevel stays 0 until AGM sets it.
-        val h = hook(inits = 1, level = 0)
-
-        assertEquals(GraphGuard.Action.NONE, g.step(0, hq96, d5, 100, h))
-        assertEquals(GraphGuard.Action.LIVE_UPDATE, g.step(2000, hq96, d5, 100, h))
-        g.recordLiveApplied(100, 1, 5)
-        assertEquals(GraphGuard.Check.OK, g.lastCheck)
-        assertEquals(1, g.liveUpdates)
-        assertEquals(0, g.restarts)
-    }
-
-    @Test
     fun offToOnAndOnToOffStillRestart() {
         val g = GraphGuard(profile, stableMs = 1000)
         val d5 = QualityLockController.Decision(LockMode.HQ96, 5, 3)
@@ -169,5 +154,18 @@ class GraphGuardTest {
         // Switching to LE Audio / disconnecting sets codec == null -> graph resets to NONE.
         assertEquals(GraphGuard.Action.NONE, g.step(3000, null, QualityLockController.Decision(null, 0, 0), 100, null))
         assertEquals(GraphGuard.Check.NONE, g.lastCheck)
+    }
+
+    @Test
+    fun notifyOpenAllowsLiveUpdateFromLevelZeroWithoutAffectingDefault() {
+        val d5 = QualityLockController.Decision(LockMode.HQ96, 5, 3)
+        val hZero = hook(armed = true, ok = true, level = 0, rate = 3)
+        val defaultGuard = GraphGuard(profile, stableMs = 1000, notifyOpen = false)
+        assertEquals(GraphGuard.Action.NONE, defaultGuard.step(0, hq96, d5, 100, hZero))
+        assertEquals(GraphGuard.Action.RESTART, defaultGuard.step(2000, hq96, d5, 100, hZero))
+
+        val notifyGuard = GraphGuard(profile, stableMs = 1000, notifyOpen = true)
+        assertEquals(GraphGuard.Action.NONE, notifyGuard.step(0, hq96, d5, 100, hZero))
+        assertEquals(GraphGuard.Action.LIVE_UPDATE, notifyGuard.step(2000, hq96, d5, 100, hZero))
     }
 }

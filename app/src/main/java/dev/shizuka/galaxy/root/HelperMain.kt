@@ -54,6 +54,8 @@ object HelperMain {
     private const val RECONNECT_MS = 5000L
     private const val TRANSPORT_SWITCH_TIMEOUT_MS = 20_000L
     private const val AUTO_LOSSLESS_RESET_MS = 5_000L
+    private const val AUTO_LOSSLESS_RETRY_MS = 15_000L
+    private const val AUTO_LOSSLESS_MAX_ATTEMPTS = 3
     val STATUS_FILE = File(Paths.STATE_DIR, "status.json")
 
     internal data class TransportSwitchState(
@@ -118,6 +120,9 @@ object HelperMain {
     private var pendingModeOnlyRestart = false
     private var autoLosslessAddr: String? = null
     private var autoLosslessNullSince: Long? = null
+    private var autoLosslessRetryAfterMs = 0L
+    private var autoLosslessAttempts = 0
+    private var autoLosslessFailAddr: String? = null
     private val acceptorRecovery = AcceptorRecovery()
     private var recoveringUntilMs = 0L
     private var transportSwitch: TransportSwitchState? = null
@@ -195,8 +200,17 @@ object HelperMain {
         }
         log("device profile ${profile.id}")
         controller = QualityLockController(profile)
-        guard = GraphGuard(profile)
-        liveLevel = LiveLevelUpdater(moduleDir)
+        val gslNotifyOpen = runCatching {
+            val j = JSONObject(profile.file(moduleDir, "gsl-quality-lock.json").readText())
+            val targetPath = j.optString("target").ifEmpty { "/vendor/lib64/libar-gsl.so" }
+            val stockFile = Sys.initView(targetPath)
+            val resolved = if (stockFile.isFile) {
+                runCatching { dev.shizuka.galaxy.patch.GslProfiles.parse(j.toString(), Sys.sha256(stockFile)) }.getOrNull()
+            } else null
+            resolved?.notifyOpen ?: j.optBoolean("notify_open", false)
+        }.getOrDefault(false)
+        guard = GraphGuard(profile, notifyOpen = gslNotifyOpen)
+        liveLevel = LiveLevelUpdater(moduleDir, sidebands = gslNotifyOpen)
         switcher = CodecSwitch(profile)
         reloadSettings()
         qleaFeature = QleaFeature(
@@ -370,7 +384,7 @@ object HelperMain {
                 pendingModeOnlyRestart = false
             }
             reloadSettings()
-            maybeAutoLossless(b, codec, inCall, now)
+            maybeAutoLossless(b, codec, now, inCall)
             val decision = controller.decide(codec, settings)
             // Keep the pre-written target control line while a codec switch is in flight so
             // the audio HAL opens the new graph with the target rate code on the first try.
@@ -393,7 +407,7 @@ object HelperMain {
                     GraphGuard.Action.LIVE_UPDATE -> {
                         controller.apply(decision, force = true)
                         val res = liveLevel.apply(decision.level)
-                        if (res.applied && res.detail.contains("sidebands=ok") && halPid != null && hook != null) {
+                        if (res.applied && halPid != null && hook != null) {
                             guard.recordLiveApplied(halPid, hook.inits, decision.level)
                             log("live level ${decision.level} applied (${res.detail})")
                         } else if (codec.playing) {
@@ -885,6 +899,20 @@ object HelperMain {
         }
     }
 
+    private fun codecAutoRequest(req: JSONObject): JSONObject {
+        if (!req.has("enabled")) return fail("missing 'enabled'")
+        val enabled = req.optBoolean("enabled")
+        reloadSettings()
+        saveSettings(settings.withAutoLossless(enabled))
+        autoLosslessAddr = null
+        autoLosslessNullSince = null
+        autoLosslessRetryAfterMs = 0L
+        autoLosslessAttempts = 0
+        autoLosslessFailAddr = null
+        return ok("auto lossless: ${if (enabled) "on" else "off"}")
+            .put("auto_lossless", enabled)
+    }
+
     private fun notifyRequest(req: JSONObject): JSONObject {
         if (!req.has("enabled")) return fail("missing 'enabled'")
         val enabled = req.optBoolean("enabled")
@@ -1009,49 +1037,47 @@ object HelperMain {
 
     /** "codec": select aptX Adaptive HQ/LL or Lossless at a rate and bit depth for the active device. */
     private fun codecRequest(req: JSONObject): JSONObject {
+        val family = req.optString("family")
+        val mode = req.optString("mode", "hq")
+        val rate = req.optInt("sample_rate_hz")
+        val bits = req.optInt("bits_per_sample")
         val b = bridge ?: return fail("Bluetooth is not connected yet")
-        val target = CodecSwitch.Target(
-            req.optString("family"),
-            req.optString("mode", "hq"),
-            req.optInt("sample_rate_hz"),
-            req.optInt("bits_per_sample"),
-        )
-        return switchCodec(b, target).fold(
-            { ok(it) },
-            { fail(it.message ?: "codec selection failed") },
-        )
+        val target = CodecSwitch.Target(family, mode, rate, bits)
+        return switchCodec(b, target).fold(::ok) { fail(it.message ?: it.toString()) }
     }
 
-    private fun codecAutoRequest(req: JSONObject): JSONObject {
-        if (!req.has("enabled")) return fail("missing 'enabled'")
-        val enabled = req.optBoolean("enabled")
-        reloadSettings()
-        saveSettings(settings.withAutoLossless(enabled))
-        if (!enabled) {
-            autoLosslessAddr = null
-            autoLosslessNullSince = null
-        }
-        return ok("auto lossless: ${if (enabled) "on" else "off"}").put("auto_lossless", enabled)
-    }
-
-    /** Switches a newly connected earbud to aptX Lossless once when the setting is on. */
-    private fun maybeAutoLossless(b: BluetoothBridge, codec: ActiveCodec?, inCall: Boolean, now: Long) {
+    /** Switches the active earbud to aptX Lossless once per connection when opt-in auto-lossless is on. */
+    private fun maybeAutoLossless(b: BluetoothBridge, codec: ActiveCodec?, now: Long, inCall: Boolean) {
         if (!settings.autoLossless || !features.isFeatureActive(FeatureId.APTX)) {
             autoLosslessAddr = null
             autoLosslessNullSince = null
+            autoLosslessRetryAfterMs = 0L
+            autoLosslessAttempts = 0
+            autoLosslessFailAddr = null
             return
         }
         if (codec == null) {
             // Wait out transient disconnects during a codec switch before forgetting the device.
             if (switcher.state != CodecSwitch.State.PENDING) {
                 val since = autoLosslessNullSince ?: now.also { autoLosslessNullSince = it }
-                if (now - since >= AUTO_LOSSLESS_RESET_MS) autoLosslessAddr = null
+                if (now - since >= AUTO_LOSSLESS_RESET_MS) {
+                    autoLosslessAddr = null
+                    autoLosslessRetryAfterMs = 0L
+                    autoLosslessAttempts = 0
+                    autoLosslessFailAddr = null
+                }
             }
             return
         }
         autoLosslessNullSince = null
         val addr = codec.address.uppercase(Locale.ROOT)
         if (addr == autoLosslessAddr) return
+        if (addr != autoLosslessFailAddr) {
+            autoLosslessFailAddr = null
+            autoLosslessAttempts = 0
+            autoLosslessRetryAfterMs = 0L
+        }
+        if (now < autoLosslessRetryAfterMs) return
         if (inCall || now < recoveringUntilMs) return
         // Let AcceptorRecovery restore the mandatory SBC codec before asking for
         // Lossless; setCodecConfigPreference is ignored while it is missing, and
@@ -1063,9 +1089,25 @@ object HelperMain {
             return
         }
         if (switcher.busy(now) != null) return
-        autoLosslessAddr = addr
         log("codec: auto lossless on ${codec.address}")
-        switchCodec(b, target).onFailure { log("codec: auto lossless failed: ${it.message}") }
+        switchCodec(b, target)
+            .onSuccess {
+                autoLosslessAddr = addr
+                autoLosslessFailAddr = null
+                autoLosslessAttempts = 0
+                autoLosslessRetryAfterMs = 0L
+            }
+            .onFailure {
+                autoLosslessFailAddr = addr
+                autoLosslessAttempts++
+                if (autoLosslessAttempts >= AUTO_LOSSLESS_MAX_ATTEMPTS) {
+                    autoLosslessAddr = addr
+                    log("codec: auto lossless gave up after $autoLosslessAttempts failures: ${it.message}")
+                } else {
+                    autoLosslessRetryAfterMs = now + AUTO_LOSSLESS_RETRY_MS
+                    log("codec: auto lossless failed (attempt $autoLosslessAttempts/$AUTO_LOSSLESS_MAX_ATTEMPTS): ${it.message}")
+                }
+            }
     }
 
     private fun switchCodec(b: BluetoothBridge, target: CodecSwitch.Target): Result<String> {

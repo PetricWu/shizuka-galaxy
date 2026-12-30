@@ -27,7 +27,6 @@ class QualityLockSettingsTest {
     fun autoLosslessDefaultsFalseAndRoundTrips() {
         val legacy = QualityLockSettings.parse("""{"schema":1}""")
         assertFalse(legacy.autoLossless)
-
         val enabled = legacy.withAutoLossless(true)
         assertTrue(enabled.autoLossless)
         assertTrue(QualityLockSettings.parse(enabled.toJson().toString()).autoLossless)
